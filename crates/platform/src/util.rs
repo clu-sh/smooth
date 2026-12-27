@@ -146,20 +146,40 @@ pub struct SystemLook {
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
 }
+/// The language of the Windows interface, as far as Smooth translates it.
+pub fn system_locale() -> smooth_core::i18n::Locale {
+    use smooth_core::i18n::Locale;
+    unsafe {
+        let mut buf = [0u16; 85];
+        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf);
+        let name = text(&buf);
+        let ui = windows::Win32::Globalization::GetUserDefaultUILanguage();
+        if ui & 0x3ff == 0x15 || name.starts_with("pl") {
+            Locale::Pl
+        } else if ui & 0x3ff == 0x04 || name.starts_with("zh") {
+            let traditional = matches!(ui, 0x0404 | 0x0c04 | 0x1404 | 0x7c04) || ["TW", "HK", "MO", "Hant"].iter().any(|s| name.contains(s));
+            if traditional {
+                Locale::ZhTw
+            } else {
+                Locale::ZhCn
+            }
+        } else {
+            Locale::En
+        }
+    }
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
         let mut anim = BOOL(1);
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
-        let mut lang = [0u16; 85];
-        windows::Win32::Globalization::GetUserDefaultLocaleName(&mut lang);
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
             dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            polish: system_locale() == smooth_core::i18n::Locale::Pl,
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }

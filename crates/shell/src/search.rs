@@ -242,8 +242,10 @@ mod tests {
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        for l in smooth_core::i18n::Locale::TRANSLATED {
+            let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known_in(l, t)).collect();
+            assert!(missing.is_empty(), "{l:?}: {missing:?}");
+        }
     }
     #[test]
     fn the_web_is_always_an_option() {
