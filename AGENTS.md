@@ -1,8 +1,23 @@
 # AGENTS.md — Smooth
 
-Smooth 是用 Rust 编写的 Windows 11 原生 shell：玻璃岛浮条 + 可展开成各种面板的 pill，替代任务栏、开始菜单、Alt+Tab 与快捷设置。单个 `smooth.exe`，无浏览器内核、无后台服务、无账号。当前版本 0.5.0（早期阶段）。
+Smooth 是用 Rust 编写的 Windows 11 原生 shell：玻璃岛浮条 + 可展开成各种面板的 pill，替代任务栏、开始菜单、Alt+Tab 与快捷设置。单个 `smooth.exe`，无浏览器内核、无后台服务、无账号。当前版本 0.6.0（早期阶段）。
 
-> 以下内容于 2026-12-26 依据仓库代码、`Cargo.toml`、`.github/workflows/*`、`CONTRIBUTING.md`、`docs/DESIGN.md` 核对；未在文中标「待确认」的均为已验证事实。
+> 以下内容于 2026-12-27 依据仓库代码、`Cargo.toml`、`.github/workflows/*`、`CONTRIBUTING.md`、`docs/DESIGN.md` 核对；未在文中标「待确认」的均为已验证事实。
+
+## Fork 与上游同步
+
+- **上游（原项目）**：`https://github.com/fursonek/smooth`。**本仓库是 fork**：`origin` 为 `https://github.com/clu-sh/smooth.git`，只推送到 `origin`。
+- 当前长期分支：`feature/1.1`（fork 自己的改动与上游版本合在此分支）；`main` 跟踪 `origin/main`，保持与上游同步，不在上面堆 fork 专属提交。
+- 从 v0.6.0 起上游已自带完整多语言架构（`crates/core/src/lang/*.txt`，含简体中文 `zh-cn.txt` 与繁体中文 `zh-tw.txt`）；此前 fork 自加的中文补丁已由上游实现取代，只保留下游需要的内容（如本文件）。
+- **同步上游步骤**：
+  1. 首次配置上游 remote（已存在可跳过）：`git remote add upstream https://github.com/fursonek/smooth.git`。
+  2. 获取上游：`git fetch upstream`。
+  3. 切到 `feature/1.1` 并合入上游 `main`：`git merge upstream/main`（或用 `git rebase upstream/main` 保持线性历史，但已推送的分支需谨慎）。
+  4. 检查冲突：`git status --short --branch`、`git diff --name-only --diff-filter=U`。多语言、i18n、配置等冲突以上游新架构为准，保留 fork 专属文件（如 `AGENTS.md`），不要用旧实现覆盖上游重构；合并前需读 `crates/core/src/i18n.rs` 与 `CONTRIBUTING.md`「Languages」确认当前翻译格式。
+  5. 验证：`cargo fmt --all --check`、`RUSTFLAGS=-Dwarnings cargo clippy --workspace --all-targets --locked --keep-going`、`cargo test --workspace --locked`；UI/多语言改动用 `--render settings-general out.png zh-cn`、`... zh-tw` 与 `pl` 出图核对。
+  6. 提交合并（`git commit`），推送到 fork 的 `feature/1.1`：`git push origin feature/1.1`。
+  7. `main` 同步上游：`git checkout main`、`git merge --ff-only upstream/main`、`git push origin main`。
+- 注意：程序自动更新检查指向 `crates/core/src/release.rs` 的 `REPO = "fursonek/smooth"`，上游发版即会提示 fork 用户下载上游版本；如需让 fork 发布自己的版本，需同时评估该常量与发布工作流。
 
 ## 先读文档
 
@@ -41,7 +56,7 @@ Smooth 是用 Rust 编写的 Windows 11 原生 shell：玻璃岛浮条 + 可展�
 - **`unsafe`**：仅限 `platform`、`compose` 及 `shell` 少数窗口/COM 互操作文件，贴近实际调用处。
 - **工具链**：edition 2021，`rust-version = "1.90"`；`windows` 与 `windows-core` 固定 `=0.62.2`（0.100+ 重排了 Win32 API，勿顺手升级）。
 - **格式**：`rustfmt.toml` 设置 `max_width = 200`、`use_small_heuristics = "Max"`；`.gitattributes` 强制文本 LF。
-- **界面文案**：一律通过 `tr("English key")`（`core/src/i18n.rs`）；英文即 key，波兰语在 `crates/core/src/pl.txt`，每行 `English = Polish`；复数用 `plural()`；新增语言 = 新增一份同类翻译文件。`shell/src/search.rs` 的 `everything_has_a_translation` 会扫描 `shell/src/**/*.rs` 中的所有 `tr("…")` 校验翻译齐全。
+- **界面文案**：一律通过 `tr("English key")`（`core/src/i18n.rs`）；英文即 key，其他语言在 `crates/core/src/lang/<code>.txt`（如 `pl.txt`、`zh-cn.txt`、`zh-tw.txt`），文件顶部 `@meta` 行声明名称、`@tags`、复数规则、日期/星期/月份与单位，其后每行 `English = 译文`。`tr()` 用 `{}` 占位（不要拼接句子）；复数用 `plural(n, "one", "many")`（译文在文件中以 `one|many` 为 key）；`span`/`exact` 等单位由 `@units` 决定。新增语言 = 复制 `lang/pl.txt` 并在 `i18n.rs` 的 `languages!` 中登记代码。`shell/src/search.rs` 的 `everything_has_a_translation` 会扫描 `shell/src/**/*.rs` 中的所有 `tr("…")`，`i18n::catalogs_are_whole` 校验每种语言键集与占位符齐全。
 - **配置与数据**：`core/src/config.rs` 各节独立解析，坏字段回退默认，手改坏掉的 `config.toml` 另存 `config.broken.toml`；数据文件用 `store::write_atomic`（写 `.tmp` → `sync_all` → rename），损坏 JSON 另存 `.bad`。数据目录默认 `%LOCALAPPDATA%\Smooth`，可用 `SMOOTH_HOME` 覆盖，文件清单见 `docs/DESIGN.md`「Files」。
 - **更新契约（旧版本依赖，勿改）**：release 资产名必须是 `smooth.exe`；`smooth --version` 必须输出 `Smooth x.y.z`；更新先写 `smooth.new.exe` 并校验 `--version` 与 SHA-256，再换名为 `smooth.old.exe`，由 `--handover` 守护新进程并在失败时回滚；从不自动安装，需用户点击。
 - **隐私**：无遥测/账号；联网仅限 `README.md` 列出的功能（更新、天气、GitHub、日历、AI 限额地址）；剪贴板忽略密码管理器标记为私密的内容；T3 Code/Codex 数据只读且只取所需字段；Claude 登录信息只走 `gh`，Smooth 不接触 token。
@@ -56,7 +71,7 @@ Smooth 是用 Rust 编写的 Windows 11 原生 shell：玻璃岛浮条 + 可展�
 - **开发运行**：`target\fast\smooth.exe --try`（与系统任务栏并存、不抢按键）。隐藏任务栏调试用 `smooth --restore` 兜底。
 - **常用参数**：`--try`、`--quit`、`--restore`、`--install`、`--uninstall`、`--version`、`--render`；内部协议 `--guard`、`--watch`、`--strip`、`--handover`、`--claude-statusline` 勿随意改名/改语义。
 - **调试环境变量**：`SMOOTH_HOME`（独立数据目录，可多份并行）、`SMOOTH_SCREEN=0` 或 `1,2`（仅用指定显示器，最多 32 个）、`SMOOTH_TEST=1`（不抢焦点/剪贴板，供自动检查）。
-- **离线渲染**：`smooth.exe --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`；`smooth.exe --render layers <folder> <view>…` 拆层并输出 `layers.json`（视图可带值如 `pill-volume:0.4`、`search:timer 10`）。视图名以 `render.rs::pick` 为准：`bar`、`home`、`month`、`notes`、`start`、`search`、`clips*`、`shot`、`quick`、`wifi`、`sound`、`weather`、`switcher`、`update`、`settings-<page>`、`widget-<island>`、`pill-<mode>` 等。
+- **离线渲染**：`smooth.exe --render <view> out.png [light] [en|pl|zh-cn|zh-tw|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`，语言参数取 `i18n::locales()` 中的代码；`smooth.exe --render layers <folder> <view>…` 拆层并输出 `layers.json`（视图可带值如 `pill-volume:0.4`、`search:timer 10`）。视图名以 `render.rs::pick` 为准：`bar`、`home`、`month`、`notes`、`start`、`search`、`clips*`、`shot`、`quick`、`wifi`、`sound`、`weather`、`switcher`、`update`、`settings-<page>`、`widget-<island>`、`pill-<mode>` 等。
 - **平台探查**：`cargo run -p smooth-platform --example probe -- <part>`，如 `sys`、`wins`、`apps`、`icons`、`audio`、`media`、`net`、`power`、`stats`（完整列表见 `platform/examples/probe.rs`）。
 
 ## 测试与验证
