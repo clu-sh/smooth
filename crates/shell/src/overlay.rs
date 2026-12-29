@@ -117,6 +117,10 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// Where the settings window was dragged to, if it was moved from the middle.
+    pub sheet_at: Option<(f32, f32)>,
+    /// The settings window is on the pointer right now.
+    pub sheet_dragging: bool,
 }
 
 /// The layers of a screen, from the top.
@@ -410,6 +414,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => shown.sheet_at.map_or_else(|| layout::middle(cx.ctx, s), |at| layout::window(cx.ctx, s, at)),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -426,7 +431,8 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    let spring = if jump || matches!(p.what, What::Settings(_)) && shown.sheet_dragging { None } else { motion.follow().filter(|_| quick).or(motion.panel()) };
+                    s.update(&cx, &p.what, r, dirty, spring)?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);

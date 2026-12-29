@@ -1103,9 +1103,13 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(v) => {
+            Msg::Events(v, missed) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+                // A calendar that has never been fetched gets another try soon, not in half an hour.
+                if missed && !st.cfg.feeds.calendars.is_empty() {
+                    self.later(Tick::Calendars, 60_000);
+                }
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1628,7 +1632,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Calendar => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1650,6 +1654,10 @@ impl App {
             }
         }
         let fresh = self.panel() != Some(&what);
+        if matches!(what, What::Settings(_)) && !matches!(self.panel(), Some(What::Settings(_))) {
+            self.shown.sheet_at = None;
+            self.shown.sheet_dragging = false;
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1705,7 +1713,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Home => {
+            What::Home | What::Calendar => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }

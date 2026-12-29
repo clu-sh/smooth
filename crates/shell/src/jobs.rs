@@ -53,7 +53,8 @@ pub enum Msg {
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
-    Events(Vec<Event>),
+    /// Events, and whether some calendar has neither a fresh copy nor an old one.
+    Events(Vec<Event>, bool),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -338,21 +339,74 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let today = Date::of(os::util::local_now());
         let dir = data_dir().join("calendars");
         let _ = std::fs::create_dir_all(&dir);
+        let parse = |text: &str| {
+            let (from, to) = (today.add(-60), today.add(370));
+            let mut v = ics::events(text, from, to, &to_local);
+            let daily = daily_calendar(&v, from, to);
+            for e in &mut v {
+                e.daily = daily;
+            }
+            v
+        };
+        let copy = |u: &str| dir.join(format!("{:016x}.ics", hash(u)));
+        // Copies from the last run are there at once, even while a slow calendar is still downloading.
+        let mut cached: Vec<Event> = urls.iter().filter_map(|u| std::fs::read_to_string(copy(u)).ok()).filter(|t| t.contains("BEGIN:VCALENDAR")).flat_map(|t| parse(&t)).collect();
+        if !cached.is_empty() {
+            cached.sort_by_key(|e| e.start);
+            link.send(Msg::Events(cached, false));
+        }
+        let loaded: Vec<(String, bool)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = urls
+                .iter()
+                .map(|u| {
+                    scope.spawn(move || {
+                        let file = copy(u);
+                        match os::web::get(u) {
+                            Ok(t) if t.contains("BEGIN:VCALENDAR") => {
+                                let _ = smooth_core::store::write_atomic(&file, t.as_bytes());
+                                (t, false)
+                            }
+                            _ => match std::fs::read_to_string(&file) {
+                                Ok(t) if t.contains("BEGIN:VCALENDAR") => (t, false),
+                                _ => (String::new(), true),
+                            },
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| (String::new(), true))).collect()
+        });
         let mut all = vec![];
-        for u in &urls {
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
-                }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
-            };
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+        let mut missed = false;
+        for (text, miss) in loaded {
+            missed |= miss;
+            if !text.is_empty() {
+                all.extend(parse(&text));
+            }
         }
         all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(all));
+        link.send(Msg::Events(all, missed));
     });
+}
+/// A calendar with an entry on most days of the range, such as lunar dates, fills the grid; a sparse
+/// one such as holidays only dots its days.
+fn daily_calendar(events: &[Event], from: Date, to: Date) -> bool {
+    let start = from.days();
+    let total = (to.days() - start) as usize;
+    if total == 0 {
+        return false;
+    }
+    let mut seen = vec![false; total];
+    for e in events {
+        let first = (Date::of(e.start).days() - start).max(0);
+        let last = if e.all_day { Date::of(e.end).days() - start } else { Date::of(e.start).days() - start + 1 };
+        for d in first..last.min(total as i64) {
+            if d >= 0 {
+                seen[d as usize] = true;
+            }
+        }
+    }
+    seen.iter().filter(|x| **x).count() * 2 > total
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
@@ -536,4 +590,18 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn calendars_with_a_line_for_every_day_fill_the_grid() {
+        let from = Date::new(2026, 12, 29);
+        let to = from.add(10);
+        let day = |i: i64| Event { title: "x".into(), place: String::new(), start: from.add(i).at(0), end: from.add(i + 1).at(0), all_day: true, daily: false };
+        let every: Vec<_> = (0..10).map(day).collect();
+        assert!(daily_calendar(&every, from, to));
+        assert!(!daily_calendar(&every[..2], from, to));
+    }
 }

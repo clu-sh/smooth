@@ -39,6 +39,11 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// The settings window, dragged by its glass.
+    Sheet {
+        at: (f32, f32),
+        rect: Rect,
+    },
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -49,6 +54,8 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// Pointer travel that moves the settings window.
+const SHEET_DRAG: f32 = 4.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -175,6 +182,15 @@ impl App {
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
+            }
+            Grab::Sheet { at, rect } => {
+                let (ax, ay) = *at;
+                if (x - ax).hypot(y - ay) > SHEET_DRAG {
+                    let moved = crate::layout::window(self.screens[n].ctx, (rect.w, rect.h), (rect.x + x - ax, rect.y + y - ay));
+                    self.shown.sheet_at = Some((moved.x, moved.y));
+                    self.shown.sheet_dragging = true;
+                    self.dirty |= topic::VIEW;
+                }
             }
             Grab::Window => {}
         }
@@ -355,8 +371,15 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
+            // The settings window can be dragged by any part that is not a control.
+            if slot == Slot::Sheet && button == Button::Left && matches!(self.panel(), Some(What::Settings(_))) {
+                if let Some(rect) = self.screens[n].surface(slot).map(|s| s.rect) {
+                    self.set_field(self.home_field());
+                    win::capture(Some(h));
+                    self.grab = Grab::Sheet { at: (x, y), rect };
+                }
+            } else if self.is_island(n, slot) && button == Button::Right {
+                // On an empty part of the bar the right button still means the bar's menu.
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
@@ -430,6 +453,9 @@ impl App {
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
+        if matches!(grab, Grab::Sheet { .. }) {
+            self.shown.sheet_dragging = false;
+        }
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
@@ -507,6 +533,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Sheet { .. } => self.shown.sheet_dragging = false,
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;

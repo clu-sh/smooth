@@ -19,6 +19,8 @@ pub struct Event {
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    /// The calendar has an entry on most days, so its title goes under the date in the grid.
+    pub daily: bool,
 }
 
 #[derive(Default, Clone)]
@@ -255,7 +257,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
                 if out.len() == EVENTS {
                     break;
                 }
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, daily: false });
             }
         }
     }
@@ -410,6 +412,15 @@ mod tests {
         // Old and still going on is nothing special.
         assert_eq!(of("DTSTART:19500102T100000\nRRULE:FREQ=DAILY;INTERVAL=2", 1).len(), 215);
         assert_eq!(of("DTSTART:19500102T100000\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,MO,TH", 1).len(), 62);
+    }
+    #[test]
+    fn holidays_without_a_time() {
+        let from = Date::new(2026, 12, 29);
+        let text = "BEGIN:VEVENT\nUID:a\nDTSTART;VALUE=DATE:20270101\nDTEND;VALUE=DATE:20270104\nSUMMARY:休｜元旦\nEND:VEVENT";
+        let v = events(text, from, from.add(370), &|u| u + 8 * 3600);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].all_day);
+        assert_eq!((Date::of(v[0].start).key(), v[0].end - v[0].start, v[0].title.as_str()), ("2027-01-01".into(), 3 * DAY, "休｜元旦"));
     }
     #[test]
     fn signs_with_a_backslash() {
